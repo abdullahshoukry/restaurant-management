@@ -1,0 +1,166 @@
+{% extends 'base.html' %}
+{% block title %}Inventory — RestaurantOS{% endblock %}
+{% block page_title %}Inventory{% endblock %}
+
+{% block page_actions %}
+<button class="btn btn-primary" onclick="openAddInventoryModal()">+ Add Item</button>
+{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="card-header">
+        <span class="card-title">Stock Levels</span>
+        <span id="low-count" style="font-size:12px;color:var(--danger);font-weight:600"></span>
+    </div>
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Item</th>
+                    <th>Quantity</th>
+                    <th>Unit</th>
+                    <th>Reorder Threshold</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody id="inventory-body">
+                <tr><td colspan="6" style="text-align:center;color:var(--text-muted)">Loading...</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Add/Edit Inventory Modal -->
+<div class="modal-overlay" id="invModal">
+    <div class="modal">
+        <div class="modal-header">
+            <span class="modal-title" id="inv-modal-title">Add Inventory Item</span>
+            <button class="modal-close" onclick="closeModal('invModal')">✕</button>
+        </div>
+        <div class="modal-body">
+            <input type="hidden" id="inv-edit-id">
+            <div class="form-group">
+                <label class="form-label">Item Name</label>
+                <input type="text" class="form-control" id="inv-name" placeholder="e.g. Chicken Breast">
+            </div>
+            <div class="form-group">
+                <label class="form-label">Quantity</label>
+                <input type="number" class="form-control" id="inv-qty" min="0" step="0.1">
+            </div>
+            <div class="form-group">
+                <label class="form-label">Unit</label>
+                <select class="form-control" id="inv-unit">
+                    <option>kg</option>
+                    <option>g</option>
+                    <option>units</option>
+                    <option>liters</option>
+                    <option>ml</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label class="form-label">Reorder Threshold</label>
+                <input type="number" class="form-control" id="inv-threshold" min="0" step="0.1">
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-ghost" onclick="closeModal('invModal')">Cancel</button>
+            <button class="btn btn-primary" onclick="saveInventory()">Save</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let inventoryItems = [];
+
+async function loadInventory() {
+    inventoryItems = await apiGet('/inventory/api/inventory');
+    const lowCount = inventoryItems.filter(i => i.is_low).length;
+
+    const countEl = document.getElementById('low-count');
+    countEl.textContent = lowCount > 0 ? `⚠️ ${lowCount} item(s) low` : '';
+
+    const tbody = document.getElementById('inventory-body');
+    if (!inventoryItems.length) {
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--text-muted)">No inventory items</td></tr>`;
+        return;
+    }
+
+    tbody.innerHTML = inventoryItems.map(i => `
+        <tr class="${i.is_low ? 'stock-alert-row' : ''}">
+            <td><strong>${i.item_name}</strong></td>
+            <td>${i.quantity}</td>
+            <td>${i.unit}</td>
+            <td>${i.reorder_threshold}</td>
+            <td>
+                <span class="badge ${i.is_low ? 'badge-low' : 'badge-ok'}">
+                    ${i.is_low ? 'Low Stock' : 'OK'}
+                </span>
+            </td>
+            <td>
+                <div style="display:flex;gap:6px">
+                    <button class="btn btn-ghost btn-sm" onclick="editInventory(${i.id})">✏️ Edit</button>
+                    <button class="btn btn-danger btn-sm" onclick="deleteInventory(${i.id})">🗑️</button>
+                </div>
+            </td>
+        </tr>
+    `).join('');
+}
+
+function openAddInventoryModal() {
+    document.getElementById('inv-modal-title').textContent = 'Add Inventory Item';
+    document.getElementById('inv-edit-id').value = '';
+    document.getElementById('inv-name').value = '';
+    document.getElementById('inv-qty').value = '';
+    document.getElementById('inv-threshold').value = '';
+    openModal('invModal');
+}
+
+function editInventory(id) {
+    const item = inventoryItems.find(i => i.id === id);
+    if (!item) return;
+    document.getElementById('inv-modal-title').textContent = 'Edit Inventory Item';
+    document.getElementById('inv-edit-id').value = id;
+    document.getElementById('inv-name').value = item.item_name;
+    document.getElementById('inv-qty').value = item.quantity;
+    document.getElementById('inv-unit').value = item.unit;
+    document.getElementById('inv-threshold').value = item.reorder_threshold;
+    openModal('invModal');
+}
+
+async function saveInventory() {
+    const id = document.getElementById('inv-edit-id').value;
+    const payload = {
+        item_name: document.getElementById('inv-name').value.trim(),
+        quantity: parseFloat(document.getElementById('inv-qty').value),
+        unit: document.getElementById('inv-unit').value,
+        reorder_threshold: parseFloat(document.getElementById('inv-threshold').value),
+    };
+    if (!payload.item_name) return showToast('Name required', 'error');
+    try {
+        if (id) {
+            await apiPut(`/inventory/api/inventory/${id}`, payload);
+            showToast('Item updated');
+        } else {
+            await apiPost('/inventory/api/inventory', payload);
+            showToast('Item added');
+        }
+        closeModal('invModal');
+        loadInventory();
+    } catch(e) { showToast(e.message, 'error'); }
+}
+
+async function deleteInventory(id) {
+    if (!confirm('Delete this inventory item?')) return;
+    try {
+        await apiDelete(`/inventory/api/inventory/${id}`);
+        showToast('Deleted');
+        loadInventory();
+    } catch(e) { showToast('Error', 'error'); }
+}
+
+loadInventory();
+</script>
+{% endblock %}

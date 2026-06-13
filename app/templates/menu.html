@@ -1,0 +1,192 @@
+{% extends 'base.html' %}
+{% block title %}Menu — RestaurantOS{% endblock %}
+{% block page_title %}Menu Management{% endblock %}
+
+{% block page_actions %}
+<button class="btn btn-primary" onclick="openModal('addItemModal')">+ Add Item</button>
+{% endblock %}
+
+{% block content %}
+<div id="menu-container">
+    <div class="empty-state"><div class="empty-state-icon">🍽️</div><div class="empty-state-text">Loading menu...</div></div>
+</div>
+
+<!-- Add / Edit Modal -->
+<div class="modal-overlay" id="addItemModal">
+    <div class="modal">
+        <div class="modal-header">
+            <span class="modal-title" id="modal-mode-title">Add Menu Item</span>
+            <button class="modal-close" onclick="closeModal('addItemModal')">✕</button>
+        </div>
+        <div class="modal-body">
+            <input type="hidden" id="edit-item-id">
+            <div class="form-group">
+                <label class="form-label">Item Name</label>
+                <input type="text" class="form-control" id="item-name" placeholder="e.g. Grilled Salmon">
+            </div>
+            <div class="form-group">
+                <label class="form-label">Category</label>
+                <select class="form-control" id="item-category"></select>
+            </div>
+            <div class="form-group">
+                <label class="form-label">Price (EGP)</label>
+                <input type="number" class="form-control" id="item-price" placeholder="0.00" step="0.01" min="0">
+            </div>
+            <div class="form-group">
+                <label class="form-label">Description</label>
+                <input type="text" class="form-control" id="item-desc" placeholder="Short description">
+            </div>
+            <div class="form-group">
+                <label class="form-label">
+                    <input type="checkbox" id="item-available" checked style="margin-right:6px">
+                    Available
+                </label>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-ghost" onclick="closeModal('addItemModal')">Cancel</button>
+            <button class="btn btn-primary" onclick="saveItem()">Save Item</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let categories = [];
+let menuItems = [];
+
+async function loadMenu() {
+    [categories, menuItems] = await Promise.all([
+        apiGet('/menu/api/categories'),
+        apiGet('/menu/api/items'),
+    ]);
+
+    // Populate category select
+    const catSel = document.getElementById('item-category');
+    catSel.innerHTML = categories.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+
+    // Group by category
+    const grouped = {};
+    categories.forEach(c => grouped[c.id] = { name: c.name, items: [] });
+    menuItems.forEach(i => { if (grouped[i.category_id]) grouped[i.category_id].items.push(i); });
+
+    const container = document.getElementById('menu-container');
+    container.innerHTML = categories.map(cat => {
+        const items = grouped[cat.id].items;
+        if (!items.length) return '';
+        return `
+            <div class="category-group">
+                <div class="category-group-title">${cat.name}</div>
+                <div class="card">
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Name</th>
+                                    <th>Price</th>
+                                    <th>Description</th>
+                                    <th>Status</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${items.map(i => `
+                                    <tr class="${i.is_available ? '' : 'unavailable'}" id="row-${i.id}">
+                                        <td><strong>${i.name}</strong></td>
+                                        <td>EGP ${parseFloat(i.price).toFixed(2)}</td>
+                                        <td style="color:var(--text-secondary)">${i.description || '—'}</td>
+                                        <td>
+                                            <span class="badge ${i.is_available ? 'badge-ok' : 'badge-paid'}">
+                                                ${i.is_available ? 'Available' : 'Unavailable'}
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <div style="display:flex;gap:6px">
+                                                <button class="btn btn-ghost btn-sm" onclick="editItem(${i.id})">✏️ Edit</button>
+                                                <button class="btn btn-ghost btn-sm" onclick="toggleItem(${i.id})">🔄 Toggle</button>
+                                                <button class="btn btn-danger btn-sm" onclick="deleteItem(${i.id})">🗑️</button>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                `).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+function openAddModal() {
+    document.getElementById('modal-mode-title').textContent = 'Add Menu Item';
+    document.getElementById('edit-item-id').value = '';
+    document.getElementById('item-name').value = '';
+    document.getElementById('item-price').value = '';
+    document.getElementById('item-desc').value = '';
+    document.getElementById('item-available').checked = true;
+    openModal('addItemModal');
+}
+
+function editItem(id) {
+    const item = menuItems.find(i => i.id === id);
+    if (!item) return;
+    document.getElementById('modal-mode-title').textContent = 'Edit Menu Item';
+    document.getElementById('edit-item-id').value = id;
+    document.getElementById('item-name').value = item.name;
+    document.getElementById('item-category').value = item.category_id;
+    document.getElementById('item-price').value = item.price;
+    document.getElementById('item-desc').value = item.description || '';
+    document.getElementById('item-available').checked = item.is_available;
+    openModal('addItemModal');
+}
+
+async function saveItem() {
+    const id = document.getElementById('edit-item-id').value;
+    const payload = {
+        name: document.getElementById('item-name').value.trim(),
+        category_id: parseInt(document.getElementById('item-category').value),
+        price: parseFloat(document.getElementById('item-price').value),
+        description: document.getElementById('item-desc').value.trim(),
+        is_available: document.getElementById('item-available').checked,
+    };
+    if (!payload.name || !payload.price) return showToast('Name and price required', 'error');
+    try {
+        if (id) {
+            await apiPut(`/menu/api/items/${id}`, payload);
+            showToast('Item updated');
+        } else {
+            await apiPost('/menu/api/items', payload);
+            showToast('Item added');
+        }
+        closeModal('addItemModal');
+        loadMenu();
+    } catch(e) { showToast(e.message, 'error'); }
+}
+
+async function toggleItem(id) {
+    try {
+        await fetch(`/menu/api/items/${id}/toggle`, { method: 'POST' });
+        loadMenu();
+    } catch(e) { showToast('Error', 'error'); }
+}
+
+async function deleteItem(id) {
+    if (!confirm('Delete this item?')) return;
+    try {
+        await apiDelete(`/menu/api/items/${id}`);
+        showToast('Item deleted');
+        loadMenu();
+    } catch(e) { showToast('Error', 'error'); }
+}
+
+// Override default openModal to reset form
+document.querySelector('.btn-primary[onclick="openModal(\'addItemModal\')"]')
+    ?.addEventListener('click', e => { e.stopPropagation(); openAddModal(); });
+document.querySelector('[onclick="openModal(\'addItemModal\')"]')
+    ?.setAttribute('onclick', 'openAddModal()');
+
+loadMenu();
+</script>
+{% endblock %}

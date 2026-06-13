@@ -1,0 +1,122 @@
+{% extends 'base.html' %}
+{% block title %}Dashboard — RestaurantOS{% endblock %}
+{% block page_title %}Dashboard{% endblock %}
+
+{% block content %}
+<!-- Stats -->
+<div class="stats-grid">
+    <div class="stat-card">
+        <div class="stat-icon">💰</div>
+        <div class="stat-label">Today's Revenue</div>
+        <div class="stat-value" id="stat-revenue">—</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon">🧾</div>
+        <div class="stat-label">Orders Today</div>
+        <div class="stat-value" id="stat-orders">—</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon">⭐</div>
+        <div class="stat-label">Popular Item</div>
+        <div class="stat-value" style="font-size:18px;margin-top:4px" id="stat-popular">—</div>
+    </div>
+</div>
+
+<div class="grid-2" style="margin-bottom:24px">
+    <!-- Revenue Chart -->
+    <div class="card">
+        <div class="card-header">
+            <span class="card-title">Revenue — Last 7 Days</span>
+        </div>
+        <div class="card-body">
+            <div class="chart-container">
+                <canvas id="revenueChart"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <!-- Low Stock -->
+    <div class="card">
+        <div class="card-header">
+            <span class="card-title">⚠️ Low Stock Alerts</span>
+        </div>
+        <div class="card-body" style="padding:0">
+            <div id="low-stock-list">
+                <div class="empty-state">
+                    <div class="empty-state-icon">✅</div>
+                    <div class="empty-state-text">All stock levels OK</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let revenueChart = null;
+
+async function loadDashboard() {
+    const data = await apiGet('/api/dashboard/stats');
+
+    document.getElementById('stat-revenue').textContent = 'EGP ' + data.today_revenue.toFixed(2);
+    document.getElementById('stat-orders').textContent = data.order_count;
+    document.getElementById('stat-popular').textContent = data.popular_item;
+
+    // Revenue chart
+    const labels = data.revenue_chart.map(d => d.date);
+    const values = data.revenue_chart.map(d => d.revenue);
+
+    if (revenueChart) revenueChart.destroy();
+    revenueChart = new Chart(document.getElementById('revenueChart'), {
+        type: 'bar',
+        data: {
+            labels,
+            datasets: [{
+                label: 'Revenue (EGP)',
+                data: values,
+                backgroundColor: 'rgba(59,130,246,.8)',
+                borderRadius: 6,
+                borderSkipped: false,
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
+            scales: {
+                y: {
+                    beginAtZero: true,
+                    grid: { color: '#f1f5f9' },
+                    ticks: { callback: v => 'EGP ' + v }
+                },
+                x: { grid: { display: false } }
+            }
+        }
+    });
+
+    // Low stock
+    const container = document.getElementById('low-stock-list');
+    if (data.low_stock.length === 0) {
+        container.innerHTML = `<div class="empty-state"><div class="empty-state-icon">✅</div><div class="empty-state-text">All stock levels OK</div></div>`;
+    } else {
+        container.innerHTML = `<table>
+            <thead><tr><th>Item</th><th>Qty</th><th>Min</th><th>Status</th></tr></thead>
+            <tbody>
+                ${data.low_stock.map(i => `
+                    <tr>
+                        <td>${i.item_name}</td>
+                        <td>${i.quantity} ${i.unit}</td>
+                        <td>${i.reorder_threshold} ${i.unit}</td>
+                        <td><span class="badge badge-low">Low Stock</span></td>
+                    </tr>
+                `).join('')}
+            </tbody>
+        </table>`;
+    }
+}
+
+loadDashboard();
+setInterval(loadDashboard, 30000);
+</script>
+{% endblock %}

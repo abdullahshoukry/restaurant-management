@@ -1,0 +1,201 @@
+{% extends 'base.html' %}
+{% block title %}Orders — RestaurantOS{% endblock %}
+{% block page_title %}Order Management{% endblock %}
+
+{% block page_actions %}
+<button class="btn btn-primary" onclick="openNewOrderModal()">+ New Order</button>
+{% endblock %}
+
+{% block content %}
+<!-- Kanban Board -->
+<div class="kanban-board" id="kanban-board">
+    <div class="kanban-col" id="col-pending">
+        <div class="kanban-col-header">
+            <span class="kanban-col-title">Pending</span>
+            <span class="badge badge-pending" id="count-pending">0</span>
+        </div>
+        <div class="kanban-col-body" id="cards-pending"></div>
+    </div>
+    <div class="kanban-col" id="col-preparing">
+        <div class="kanban-col-header">
+            <span class="kanban-col-title">Preparing</span>
+            <span class="badge badge-preparing" id="count-preparing">0</span>
+        </div>
+        <div class="kanban-col-body" id="cards-preparing"></div>
+    </div>
+    <div class="kanban-col" id="col-ready">
+        <div class="kanban-col-header">
+            <span class="kanban-col-title">Ready</span>
+            <span class="badge badge-ready" id="count-ready">0</span>
+        </div>
+        <div class="kanban-col-body" id="cards-ready"></div>
+    </div>
+    <div class="kanban-col" id="col-paid">
+        <div class="kanban-col-header">
+            <span class="kanban-col-title">Paid</span>
+            <span class="badge badge-paid" id="count-paid">0</span>
+        </div>
+        <div class="kanban-col-body" id="cards-paid"></div>
+    </div>
+</div>
+
+<!-- New Order Modal -->
+<div class="modal-overlay" id="newOrderModal">
+    <div class="modal" style="max-width:600px">
+        <div class="modal-header">
+            <span class="modal-title">New Order</span>
+            <button class="modal-close" onclick="closeModal('newOrderModal')">✕</button>
+        </div>
+        <div class="modal-body">
+            <div class="form-group">
+                <label class="form-label">Table Number</label>
+                <input type="number" class="form-control" id="order-table" min="1" max="50" placeholder="e.g. 5">
+            </div>
+            <div class="form-group">
+                <label class="form-label">Add Items</label>
+                <div style="display:flex;gap:8px;margin-bottom:10px">
+                    <select class="form-control" id="order-item-select" style="flex:1"></select>
+                    <input type="number" class="form-control" id="order-item-qty" value="1" min="1" style="width:70px">
+                    <button class="btn btn-primary" onclick="addOrderLine()">Add</button>
+                </div>
+            </div>
+            <div id="order-lines" style="margin-bottom:12px"></div>
+            <div style="text-align:right;font-weight:700;font-size:15px">
+                Total: <span id="order-total">EGP 0.00</span>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-ghost" onclick="closeModal('newOrderModal')">Cancel</button>
+            <button class="btn btn-primary" onclick="submitOrder()">Create Order</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let menuItems = [];
+let orderLines = [];
+const STATUS_NEXT = { pending: 'preparing', preparing: 'ready', ready: 'paid' };
+const STATUS_LABELS = { pending: '▶ Start Preparing', preparing: '✅ Mark Ready', ready: '💳 Mark Paid' };
+
+async function loadOrders() {
+    const orders = await apiGet('/orders/api/orders');
+    const byStatus = { pending: [], preparing: [], ready: [], paid: [] };
+    orders.forEach(o => { if (byStatus[o.status]) byStatus[o.status].push(o); });
+
+    ['pending','preparing','ready','paid'].forEach(status => {
+        const col = document.getElementById(`cards-${status}`);
+        const count = document.getElementById(`count-${status}`);
+        const items = byStatus[status];
+        count.textContent = items.length;
+        if (!items.length) {
+            col.innerHTML = `<div style="text-align:center;padding:20px;color:var(--text-muted);font-size:12px">No orders</div>`;
+            return;
+        }
+        col.innerHTML = items.map(o => `
+            <div class="kanban-card">
+                <div class="kanban-card-title">Table #${o.table_number} &nbsp; <span style="font-size:12px;color:var(--text-muted)">#${o.id}</span></div>
+                <div class="kanban-card-meta">
+                    ${o.items.map(i => `${i.menu_item_name} ×${i.quantity}`).join(', ')}
+                </div>
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+                    <span style="font-weight:700">EGP ${parseFloat(o.total_amount).toFixed(2)}</span>
+                    <span style="font-size:11px;color:var(--text-muted)">${new Date(o.created_at).toLocaleTimeString()}</span>
+                </div>
+                ${STATUS_NEXT[status] ? `
+                    <button class="btn btn-primary btn-sm" style="width:100%" onclick="advanceOrder(${o.id},'${STATUS_NEXT[status]}')">
+                        ${STATUS_LABELS[status]}
+                    </button>
+                ` : ''}
+            </div>
+        `).join('');
+    });
+}
+
+async function advanceOrder(id, status) {
+    try {
+        await apiPut(`/orders/api/orders/${id}/status`, { status });
+        showToast(`Order #${id} → ${status}`);
+        loadOrders();
+    } catch(e) { showToast(e.message, 'error'); }
+}
+
+async function openNewOrderModal() {
+    menuItems = await apiGet('/menu/api/items');
+    orderLines = [];
+    const sel = document.getElementById('order-item-select');
+    sel.innerHTML = menuItems.filter(i => i.is_available).map(i =>
+        `<option value="${i.id}" data-price="${i.price}">${i.name} — EGP ${parseFloat(i.price).toFixed(2)}</option>`
+    ).join('');
+    document.getElementById('order-table').value = '';
+    renderOrderLines();
+    openModal('newOrderModal');
+}
+
+function addOrderLine() {
+    const sel = document.getElementById('order-item-select');
+    const qty = parseInt(document.getElementById('order-item-qty').value) || 1;
+    const opt = sel.options[sel.selectedIndex];
+    if (!opt) return;
+    const id = parseInt(sel.value);
+    const existing = orderLines.find(l => l.menu_item_id === id);
+    if (existing) { existing.quantity += qty; }
+    else {
+        orderLines.push({
+            menu_item_id: id,
+            name: opt.text.split(' — ')[0],
+            price: parseFloat(opt.dataset.price),
+            quantity: qty,
+        });
+    }
+    renderOrderLines();
+}
+
+function removeOrderLine(idx) {
+    orderLines.splice(idx, 1);
+    renderOrderLines();
+}
+
+function renderOrderLines() {
+    const container = document.getElementById('order-lines');
+    const total = orderLines.reduce((s, l) => s + l.price * l.quantity, 0);
+    document.getElementById('order-total').textContent = `EGP ${total.toFixed(2)}`;
+    if (!orderLines.length) {
+        container.innerHTML = `<div style="color:var(--text-muted);font-size:13px;padding:8px 0">No items added yet.</div>`;
+        return;
+    }
+    container.innerHTML = `<table>
+        <thead><tr><th>Item</th><th>Qty</th><th>Price</th><th></th></tr></thead>
+        <tbody>
+            ${orderLines.map((l, i) => `
+                <tr>
+                    <td>${l.name}</td>
+                    <td>${l.quantity}</td>
+                    <td>EGP ${(l.price * l.quantity).toFixed(2)}</td>
+                    <td><button class="btn btn-danger btn-sm" onclick="removeOrderLine(${i})">✕</button></td>
+                </tr>
+            `).join('')}
+        </tbody>
+    </table>`;
+}
+
+async function submitOrder() {
+    const table = parseInt(document.getElementById('order-table').value);
+    if (!table || table < 1) return showToast('Enter a valid table number', 'error');
+    if (!orderLines.length) return showToast('Add at least one item', 'error');
+    try {
+        await apiPost('/orders/api/orders', {
+            table_number: table,
+            items: orderLines.map(l => ({ menu_item_id: l.menu_item_id, quantity: l.quantity })),
+        });
+        showToast('Order created!');
+        closeModal('newOrderModal');
+        loadOrders();
+    } catch(e) { showToast(e.message, 'error'); }
+}
+
+loadOrders();
+setInterval(loadOrders, 15000);
+</script>
+{% endblock %}

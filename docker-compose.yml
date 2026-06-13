@@ -1,0 +1,49 @@
+version: '3.8'
+
+services:
+  db:
+    image: mysql:8.0
+    container_name: restaurant_db
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpassword}
+      MYSQL_DATABASE: ${MYSQL_DB:-restaurant_db}
+      MYSQL_USER: ${MYSQL_USER:-restaurant_user}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-restaurant_pass}
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - restaurant_net
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      timeout: 20s
+      retries: 10
+
+  app:
+    build: .
+    container_name: restaurant_app
+    restart: always
+    ports:
+      - "5000:5000"
+    environment:
+      MYSQL_HOST: ${MYSQL_HOST:-db}
+      MYSQL_PORT: ${MYSQL_PORT:-3306}
+      MYSQL_USER: ${MYSQL_USER:-restaurant_user}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-restaurant_pass}
+      MYSQL_DB: ${MYSQL_DB:-restaurant_db}
+      SECRET_KEY: ${SECRET_KEY:-dev-secret-key}
+      FLASK_ENV: ${FLASK_ENV:-production}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - restaurant_net
+
+volumes:
+  mysql_data:
+
+networks:
+  restaurant_net:
+    driver: bridge
